@@ -13,8 +13,8 @@ langgraph = "~0.2.0"
 langchain = "~0.3.0"
 langchain-openai = "~0.2.0"
 python-dotenv = "^1.0.0"
-data-cleaning-agent = { path = "../data-cleaning-agent", develop = true }
-eda-workflow = { path = "../eda-workflow", develop = true }
+data-cleaning-agent = { path = "../DS_bootcamp_26_data_cleaning_agent_app", develop = true }
+eda-workflow = { path = "../DS_bootcamp_26_eda_workflow", develop = true }
 
 [build-system]
 requires = ["poetry-core"]
