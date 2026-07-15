@@ -64,7 +64,25 @@ data-analyst-agent/
 
 ## Graph visualization
 
-Running `example_usage.py` generates a `graph.png` diagram of the orchestration graph.
+Running `example_usage.py` saves three graph diagrams by default:
+
+| File | Graph |
+|---|---|
+| `graph.png` | Parent orchestration graph |
+| `cleaning_graph.png` | `data-cleaning-agent` package |
+| `eda_graph.png` | `eda-workflow` package |
+
+Use `DataAnalystAgent.save_graph_diagrams()` to control which diagrams are written. Pass `None` for any filename to skip it:
+
+```python
+agent.save_graph_diagrams(
+    orchestrator_filename="graph.png",
+    cleaning_filename="cleaning_graph.png",
+    eda_filename=None,  # skip EDA diagram
+)
+```
+
+Set `xray=True` to expand nested subgraph internals in the orchestrator diagram.
 
 ## LangSmith (optional)
 

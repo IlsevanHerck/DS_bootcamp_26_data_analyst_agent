@@ -1,6 +1,7 @@
 """Orchestrator that chains data-cleaning and EDA sub-graphs."""
 
 import logging
+import os
 from typing import Optional, TypedDict
 
 import pandas as pd
@@ -38,9 +39,19 @@ class DataAnalystAgent:
         self.model = model
         self.checkpointer = checkpointer
         self.response = None
+        self._cleaning_graph = make_lightweight_data_cleaning_agent(
+            model=model,
+            checkpointer=checkpointer,
+        )
+        self._eda_graph = make_eda_baseline_workflow(
+            model=model,
+            checkpointer=checkpointer,
+        )
         self._compiled_graph = make_data_analyst_agent(
             model=model,
             checkpointer=checkpointer,
+            cleaning_graph=self._cleaning_graph,
+            eda_graph=self._eda_graph,
         )
 
     def invoke_workflow(
@@ -101,19 +112,77 @@ class DataAnalystAgent:
             return self.response.get("pii_flagged_columns", [])
         return []
 
+    def save_graph_diagrams(
+        self,
+        output_dir: str = ".",
+        orchestrator_filename: Optional[str] = "graph.png",
+        cleaning_filename: Optional[str] = "cleaning_graph.png",
+        eda_filename: Optional[str] = "eda_graph.png",
+        xray: bool = False,
+    ) -> dict[str, str]:
+        """Save orchestrator and package graph diagrams as PNG files.
 
-def make_data_analyst_agent(model, checkpointer: Optional[object] = None):
+        Pass ``None`` for any filename to skip saving that diagram.
+
+        Parameters
+        ----------
+        output_dir : str
+            Directory where PNG files are written.
+        orchestrator_filename : str or None
+            Filename for the parent orchestration graph.
+        cleaning_filename : str or None
+            Filename for the data-cleaning-agent graph.
+        eda_filename : str or None
+            Filename for the eda-workflow graph.
+        xray : bool
+            Expand nested subgraphs when rendering the orchestrator graph.
+
+        Returns
+        -------
+        dict[str, str]
+            Mapping of graph name to the saved file path.
+        """
+        saved: dict[str, str] = {}
+
+        if orchestrator_filename is not None:
+            path = os.path.join(output_dir, orchestrator_filename)
+            self._compiled_graph.get_graph(xray=xray).draw_mermaid_png(
+                output_file_path=path,
+            )
+            saved["orchestrator"] = path
+
+        if cleaning_filename is not None:
+            path = os.path.join(output_dir, cleaning_filename)
+            self._cleaning_graph.get_graph().draw_mermaid_png(output_file_path=path)
+            saved["cleaning"] = path
+
+        if eda_filename is not None:
+            path = os.path.join(output_dir, eda_filename)
+            self._eda_graph.get_graph().draw_mermaid_png(output_file_path=path)
+            saved["eda"] = path
+
+        return saved
+
+
+def make_data_analyst_agent(
+    model,
+    checkpointer: Optional[object] = None,
+    cleaning_graph=None,
+    eda_graph=None,
+):
     """Build a parent graph that orchestrates existing cleaning and EDA graphs."""
 
     # Compile each sub-graph once so they can be invoked as nodes.
-    cleaning_graph = make_lightweight_data_cleaning_agent(
-        model=model,
-        checkpointer=checkpointer,
-    )
-    eda_graph = make_eda_baseline_workflow(
-        model=model,
-        checkpointer=checkpointer,
-    )
+    if cleaning_graph is None:
+        cleaning_graph = make_lightweight_data_cleaning_agent(
+            model=model,
+            checkpointer=checkpointer,
+        )
+    if eda_graph is None:
+        eda_graph = make_eda_baseline_workflow(
+            model=model,
+            checkpointer=checkpointer,
+        )
 
     # Shared state that flows through every node in the parent graph.
     class OrchestrationState(TypedDict):

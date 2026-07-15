@@ -21,5 +21,7 @@ build/
 dist/
 *.egg-info/
 
-# Generated graph diagram
+# Generated graph diagrams
 graph.png
+cleaning_graph.png
+eda_graph.png
