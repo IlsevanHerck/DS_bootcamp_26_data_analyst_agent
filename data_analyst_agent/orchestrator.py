@@ -164,17 +164,40 @@ def make_data_analyst_agent(model, checkpointer: Optional[object] = None):
         """Invoke the EDA sub-graph on the cleaned data."""
         logger.info("Running EDA graph")
 
-        # TODO: Invoke eda_graph with the cleaned data and return the response.
-        raise NotImplementedError("Implement run_eda_node")
+        eda_response = eda_graph.invoke(
+            { # Why do we need to initialize the empty parameters here? Aren't they set as empty the first time we call the eda_workflow? Or is that not possible since the workflow doesn't know when it is called for the first time in the parent graph?
+                "dataframe": state.get("data_cleaned", {}),
+                "results": {},
+                "observations": {},
+                "current_step": "",
+                "summary": "",
+                "recommendations": []
+            }
+        )
+
+        return {"eda_response": eda_response}
+
 
     def route_after_cleaning(state: OrchestrationState) -> str:
         """Route to EDA if cleaning succeeded, otherwise end."""
         # TODO: Return "run_eda" or "end" based on the cleaning result.
         raise NotImplementedError("Implement route_after_cleaning")
 
-    # TODO: Assemble the graph — add nodes, set entry point, and wire edges.
+    # Assemble the graph
+    # Entry point = pii_check --> clean_data --> run_eda --> END
     workflow = StateGraph(OrchestrationState)
 
-    raise NotImplementedError("Assemble the graph")
+    workflow.add_node("pii_check", pii_check_node)
+    workflow.add_node("clean_data", clean_data_node)
+    workflow.add_node("run_eda", run_eda_node)
+
+    workflow.set_entry_point("pii_check")
+    workflow.add_conditional_edges(
+        "pii_check",
+        route_after_pii_check,
+        {"clean_data": "clean_data", "end": END},
+    )
+    workflow.add_edge("clean_data","run_eda")
+    workflow.add_edge("run_eda", END)
 
     return workflow.compile(checkpointer=checkpointer, name=AGENT_NAME)
