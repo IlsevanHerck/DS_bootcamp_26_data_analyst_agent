@@ -25,3 +25,7 @@ dist/
 graph.png
 cleaning_graph.png
 eda_graph.png
+
+# Generated cleaned outputs
+*_cleaned.csv
+*_cleaning_audit.csv

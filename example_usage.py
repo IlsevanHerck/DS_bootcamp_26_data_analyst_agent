@@ -1,5 +1,8 @@
 import logging
 import warnings
+from pathlib import Path
+
+import pandas as pd
 
 warnings.filterwarnings("ignore", category=FutureWarning)
 logging.basicConfig(level=logging.INFO)
@@ -8,6 +11,7 @@ from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
 from data_analyst_agent import DataAnalystAgent
+from data_analyst_agent.cleaning_audit import build_cleaning_change_report
 
 
 if __name__ == "__main__":
@@ -22,6 +26,7 @@ if __name__ == "__main__":
 
     # Update the CSV path for your local dataset.
     csv_path = "./data/cafe_sales.csv"
+    raw_df = pd.read_csv(csv_path)
 
     print("\n=== Running Pipeline ===")
     agent.invoke_workflow(
@@ -37,6 +42,15 @@ if __name__ == "__main__":
 
     print("=== Cleaned Data Preview ===")
     if cleaned_df is not None:
+        input_path = Path(csv_path)
+        cleaned_path = input_path.with_name(f"{input_path.stem}_cleaned.csv")
+        cleaned_df.to_csv(cleaned_path, index=False)
+        print(f"Cleaned data saved to {cleaned_path}")
+
+        audit_path = input_path.with_name(f"{input_path.stem}_cleaning_audit.csv")
+        audit_df = build_cleaning_change_report(raw_df, cleaned_df)
+        audit_df.to_csv(audit_path, index=False)
+        print(f"Cleaning audit saved to {audit_path}")
         print(cleaned_df.head())
     else:
         print("No cleaned data produced.")
