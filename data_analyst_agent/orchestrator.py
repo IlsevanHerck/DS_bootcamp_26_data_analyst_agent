@@ -15,6 +15,35 @@ logger = logging.getLogger(__name__)
 AGENT_NAME = "data_analyst_agent"
 
 
+def _build_invoke_state(
+    data_raw: dict,
+    user_instructions: Optional[str] = None,
+    max_retries: int = 3,
+    retry_count: int = 0,
+) -> dict:
+    """Return the full parent state required by native subgraph nodes."""
+    return {
+        "data_raw": data_raw,
+        "user_instructions": user_instructions,
+        "max_retries": max_retries,
+        "retry_count": retry_count,
+        "pii_flagged_columns": [],
+        "data_cleaned": None,
+        "data_cleaner_function": "",
+        "data_cleaner_function_path": None,
+        "data_cleaner_function_name": "",
+        "data_cleaner_error": None,
+        "cleaning_response": {},
+        "eda_response": {},
+        "dataframe": {},
+        "results": {},
+        "observations": {},
+        "current_step": "",
+        "summary": "",
+        "recommendations": [],
+    }
+
+
 class DataAnalystAgent:
     """Thin orchestration layer for data cleaning and EDA.
 
@@ -55,16 +84,12 @@ class DataAnalystAgent:
         df = pd.read_csv(filepath)
 
         response = self._compiled_graph.invoke(
-            {
-                "data_raw": df.to_dict(),
-                "user_instructions": user_instructions,
-                "max_retries": max_retries,
-                "retry_count": retry_count,
-                "pii_flagged_columns": [],
-                "data_cleaned": None,
-                "cleaning_response": {},
-                "eda_response": {},
-            },
+            _build_invoke_state(
+                data_raw=df.to_dict(),
+                user_instructions=user_instructions,
+                max_retries=max_retries,
+                retry_count=retry_count,
+            ),
             **kwargs,
         )
 
@@ -79,21 +104,27 @@ class DataAnalystAgent:
 
     def get_eda_summary(self) -> Optional[str]:
         """Return the EDA summary text, or ``None`` if unavailable."""
-        if self.response:
-            return self.response.get("eda_response", {}).get("summary")
-        return None
+        if not self.response:
+            return None
+        return self.response.get("summary") or self.response.get(
+            "eda_response", {},
+        ).get("summary")
 
     def get_eda_recommendations(self) -> Optional[list]:
         """Return the list of EDA recommendations, or ``None`` if unavailable."""
-        if self.response:
-            return self.response.get("eda_response", {}).get("recommendations")
-        return None
+        if not self.response:
+            return None
+        return self.response.get("recommendations") or self.response.get(
+            "eda_response", {},
+        ).get("recommendations")
 
     def get_eda_results(self) -> Optional[dict]:
         """Return the raw EDA results dict, or ``None`` if unavailable."""
-        if self.response:
-            return self.response.get("eda_response", {}).get("results")
-        return None
+        if not self.response:
+            return None
+        return self.response.get("results") or self.response.get(
+            "eda_response", {},
+        ).get("results")
 
     def get_pii_flags(self) -> list:
         """Return column names flagged as potential PII, or empty list."""
@@ -105,7 +136,6 @@ class DataAnalystAgent:
 def make_data_analyst_agent(model, checkpointer: Optional[object] = None):
     """Build a parent graph that orchestrates existing cleaning and EDA graphs."""
 
-    # Compile each sub-graph once so they can be invoked as nodes.
     cleaning_graph = make_lightweight_data_cleaning_agent(
         model=model,
         checkpointer=checkpointer,
@@ -115,7 +145,7 @@ def make_data_analyst_agent(model, checkpointer: Optional[object] = None):
         checkpointer=checkpointer,
     )
 
-    # Shared state that flows through every node in the parent graph.
+    # Superset of parent, cleaning, and EDA state keys for native subgraph nodes.
     class OrchestrationState(TypedDict):
         data_raw: dict
         user_instructions: Optional[str]
@@ -123,8 +153,18 @@ def make_data_analyst_agent(model, checkpointer: Optional[object] = None):
         retry_count: int
         pii_flagged_columns: list
         data_cleaned: Optional[dict]
+        data_cleaner_function: str
+        data_cleaner_function_path: Optional[str]
+        data_cleaner_function_name: str
+        data_cleaner_error: Optional[str]
         cleaning_response: dict
         eda_response: dict
+        dataframe: dict
+        results: dict
+        observations: dict
+        current_step: str
+        summary: str
+        recommendations: list
 
     def pii_check_node(state: OrchestrationState) -> dict:
         """Flag columns that look like PII before any LLM call."""
@@ -141,55 +181,59 @@ def make_data_analyst_agent(model, checkpointer: Optional[object] = None):
             return "end"
         return "clean_data"
 
-    def clean_data_node(state: OrchestrationState) -> dict:
-        """Invoke the cleaning sub-graph and return cleaned data."""
-        logger.info("Running cleaning graph")
-
-        # Map parent state keys to the cleaning sub-graph's expected inputs.
-        cleaning_response = cleaning_graph.invoke(
-            {
-                "user_instructions": state.get("user_instructions"),
-                "data_raw": state.get("data_raw", {}),
-                "max_retries": state.get("max_retries", 3),
-                "retry_count": state.get("retry_count", 0),
-            }
-        )
-
+    def prepare_eda_node(state: OrchestrationState) -> dict:
+        """Map cleaned data into the EDA subgraph's expected state keys."""
+        logger.info("Preparing EDA subgraph input")
         return {
-            "data_cleaned": cleaning_response.get("data_cleaned"),
-            "cleaning_response": cleaning_response,
+            "dataframe": state.get("data_cleaned") or {},
+            "results": {},
+            "observations": {},
+            "current_step": "",
+            "summary": "",
+            "recommendations": [],
         }
 
-    def run_eda_node(state: OrchestrationState) -> dict:
-        """Invoke the EDA sub-graph on the cleaned data."""
-        logger.info("Running EDA graph")
-
-        eda_response = eda_graph.invoke(
-            { # Why do we need to initialize the empty parameters here? Aren't they set as empty the first time we call the eda_workflow? Or is that not possible since the workflow doesn't know when it is called for the first time in the parent graph?
-                "dataframe": state.get("data_cleaned", {}),
-                "results": {},
-                "observations": {},
-                "current_step": "",
-                "summary": "",
-                "recommendations": []
-            }
-        )
-
-        return {"eda_response": eda_response}
-
+    def finalize_results_node(state: OrchestrationState) -> dict:
+        """Pack subgraph outputs for backward-compatible response access."""
+        cleaning_response = {
+            "user_instructions": state.get("user_instructions"),
+            "data_raw": state.get("data_raw", {}),
+            "data_cleaned": state.get("data_cleaned"),
+            "data_cleaner_function": state.get("data_cleaner_function"),
+            "data_cleaner_function_path": state.get("data_cleaner_function_path"),
+            "data_cleaner_function_name": state.get("data_cleaner_function_name"),
+            "data_cleaner_error": state.get("data_cleaner_error"),
+            "max_retries": state.get("max_retries", 3),
+            "retry_count": state.get("retry_count", 0),
+        }
+        eda_response = {
+            "dataframe": state.get("dataframe", {}),
+            "results": state.get("results", {}),
+            "observations": state.get("observations", {}),
+            "current_step": state.get("current_step", ""),
+            "summary": state.get("summary", ""),
+            "recommendations": state.get("recommendations", []),
+        }
+        return {
+            "cleaning_response": cleaning_response,
+            "eda_response": eda_response,
+        }
 
     def route_after_cleaning(state: OrchestrationState) -> str:
         """Route to EDA if cleaning succeeded, otherwise end."""
-        # TODO: Return "run_eda" or "end" based on the cleaning result.
-        raise NotImplementedError("Implement route_after_cleaning")
+        cleaned = state.get("data_cleaned")
+        cleaning_error = state.get("data_cleaner_error")
+        if cleaned and cleaning_error is None:
+            return "prepare_eda"
+        return "end"
 
-    # Assemble the graph
-    # Entry point = pii_check --> clean_data --> run_eda --> END
     workflow = StateGraph(OrchestrationState)
 
     workflow.add_node("pii_check", pii_check_node)
-    workflow.add_node("clean_data", clean_data_node)
-    workflow.add_node("run_eda", run_eda_node)
+    workflow.add_node("clean_data", cleaning_graph)
+    workflow.add_node("prepare_eda", prepare_eda_node)
+    workflow.add_node("run_eda", eda_graph)
+    workflow.add_node("finalize_results", finalize_results_node)
 
     workflow.set_entry_point("pii_check")
     workflow.add_conditional_edges(
@@ -197,7 +241,13 @@ def make_data_analyst_agent(model, checkpointer: Optional[object] = None):
         route_after_pii_check,
         {"clean_data": "clean_data", "end": END},
     )
-    workflow.add_edge("clean_data","run_eda")
-    workflow.add_edge("run_eda", END)
+    workflow.add_conditional_edges(
+        "clean_data",
+        route_after_cleaning,
+        {"prepare_eda": "prepare_eda", "end": END},
+    )
+    workflow.add_edge("prepare_eda", "run_eda")
+    workflow.add_edge("run_eda", "finalize_results")
+    workflow.add_edge("finalize_results", END)
 
     return workflow.compile(checkpointer=checkpointer, name=AGENT_NAME)
